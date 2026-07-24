@@ -9,14 +9,25 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3333/api";
 
 type AuthMode = "login" | "register";
 type TimerStatus = "idle" | "running" | "paused";
-type CompletionSound = "disco" | "mario" | "vitoria" | "congrats" | "voila";
+type CompletionSound =
+  | "disco"
+  | "mario"
+  | "vitoria"
+  | "congrats"
+  | "voila"
+  | "bob1"
+  | "bob2"
+  | "hanna";
 
 const completionSoundPaths: Record<CompletionSound, string> = {
   disco: "/audio/completion.mp3",
   mario: "/audio/mario.mp3",
   vitoria: "/audio/vitoria.mp3",
   congrats: "/audio/congrats.mp3",
-  voila: "/audio/voila.mp3"
+  voila: "/audio/voila.mp3",
+  bob1: "/audio/Bob1.mp3",
+  bob2: "/audio/Bob2.mp3",
+  hanna: "/audio/hannah-montana.mp3"
 };
 
 interface User {
@@ -1430,6 +1441,9 @@ export default function Home() {
                       <option value="vitoria">Vitória</option>
                       <option value="congrats">Congrats</option>
                       <option value="voila">Voila</option>
+                      <option value="bob1">Bob Esponja 1</option>
+                      <option value="bob2">Bob Esponja 2</option>
+                      <option value="hanna">Hannah Montana</option>
                     </select>
                   </label>
                   <button
