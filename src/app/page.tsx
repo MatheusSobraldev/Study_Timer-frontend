@@ -1441,9 +1441,9 @@ export default function Home() {
                       <option value="vitoria">Vitória</option>
                       <option value="congrats">Congrats</option>
                       <option value="voila">Voila</option>
-                      <option value="bob1">Bob Esponja 1</option>
-                      <option value="bob2">Bob Esponja 2</option>
-                      <option value="hanna">Hannah Montana</option>
+                      <option value="bob1">Bob1</option>
+                      <option value="bob2">Bob2</option>
+                      <option value="hanna">Hannah</option>
                     </select>
                   </label>
                   <button
