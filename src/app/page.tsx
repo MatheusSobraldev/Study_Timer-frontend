@@ -278,6 +278,8 @@ async function requestApi<T>(
 export default function Home() {
   const completionHandledRef = useRef(false);
   const recordedSecondsRef = useRef(0);
+  const runningSinceRef = useRef<number | null>(null);
+  const elapsedBeforeRunRef = useRef(0);
   const completionAudioRef = useRef<HTMLAudioElement | null>(null);
   const settingsPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const pauseAlertTimeoutRef = useRef<number | null>(null);
@@ -454,6 +456,8 @@ export default function Home() {
         completionHandledRef.current = false;
         recordedSecondsRef.current = 0;
         setStartedAt(new Date());
+        elapsedBeforeRunRef.current = 0;
+        runningSinceRef.current = Date.now();
         setTimerStatus("running");
       }
     }
@@ -522,44 +526,51 @@ export default function Home() {
       return;
     }
 
-    const intervalId = window.setInterval(() => {
-      setSecondsLeft((current) => {
-        if (current <= 1) {
-          window.clearInterval(intervalId);
+    const tick = () => {
+      const runStartedAt = runningSinceRef.current;
+      if (runStartedAt === null) return;
 
-          if (completionHandledRef.current) {
-            return 0;
-          }
+      const elapsed =
+        elapsedBeforeRunRef.current +
+        Math.floor((Date.now() - runStartedAt) / 1000);
+      const totalDurationInSeconds = timerMinutes * 60;
+      const remaining = Math.max(0, totalDurationInSeconds - elapsed);
+      setSecondsLeft(remaining);
 
-          completionHandledRef.current = true;
-          setTimerStatus("idle");
-          void playCompletionSound();
+      if (remaining > 0 || completionHandledRef.current) return;
 
-          const totalDurationInSeconds = timerMinutes * 60;
-          const unsavedSeconds =
-            totalDurationInSeconds - recordedSecondsRef.current;
-          const timerStartedAt =
-            startedAt ?? new Date(Date.now() - totalDurationInSeconds * 1000);
-          const segmentStartedAt = new Date(
-            timerStartedAt.getTime() + recordedSecondsRef.current * 1000
-          );
+      completionHandledRef.current = true;
+      runningSinceRef.current = null;
+      elapsedBeforeRunRef.current = totalDurationInSeconds;
+      setTimerStatus("idle");
+      void playCompletionSound();
 
-          if (unsavedSeconds > 0) {
-            void saveSession(unsavedSeconds, segmentStartedAt).then((saved) => {
-              if (saved) {
-                recordedSecondsRef.current = totalDurationInSeconds;
-              }
-            });
-          }
+      const unsavedSeconds =
+        totalDurationInSeconds - recordedSecondsRef.current;
+      const timerStartedAt =
+        startedAt ?? new Date(Date.now() - totalDurationInSeconds * 1000);
+      const segmentStartedAt = new Date(
+        timerStartedAt.getTime() + recordedSecondsRef.current * 1000
+      );
 
-          return 0;
-        }
+      if (unsavedSeconds > 0) {
+        void saveSession(unsavedSeconds, segmentStartedAt).then((saved) => {
+          if (saved) recordedSecondsRef.current = totalDurationInSeconds;
+        });
+      }
+    };
 
-        return current - 1;
-      });
-    }, 1000);
+    tick();
+    const intervalId = window.setInterval(tick, 250);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
-    return () => window.clearInterval(intervalId);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [startedAt, timerMinutes, timerStatus]);
 
   useEffect(() => {
@@ -728,23 +739,37 @@ export default function Home() {
     clearPauseAlertTimeout();
     setShowPauseAlert(false);
     setStartedAt(new Date());
+    elapsedBeforeRunRef.current = 0;
+    runningSinceRef.current = Date.now();
     setSecondsLeft(timerMinutes * 60);
     setTimerStatus("running");
   }
 
   function pauseTimer() {
+    if (runningSinceRef.current !== null) {
+      elapsedBeforeRunRef.current += Math.floor(
+        (Date.now() - runningSinceRef.current) / 1000
+      );
+      runningSinceRef.current = null;
+      setSecondsLeft(
+        Math.max(0, timerMinutes * 60 - elapsedBeforeRunRef.current)
+      );
+    }
     setTimerStatus("paused");
     setShowPauseAlert(false);
     schedulePauseAlert();
   }
 
   function resumeTimer() {
+    runningSinceRef.current = Date.now();
     clearPauseAlertTimeout();
     setShowPauseAlert(false);
     setTimerStatus("running");
   }
 
   function resetTimer() {
+    runningSinceRef.current = null;
+    elapsedBeforeRunRef.current = 0;
     setTimerStatus("idle");
     setStartedAt(null);
     setSecondsLeft(timerMinutes * 60);
