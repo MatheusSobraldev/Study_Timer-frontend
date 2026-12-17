@@ -81,6 +81,7 @@ interface SettingsResponse {
 
 const tokenStorageKey = "timer-estudo-token";
 const userStorageKey = "timer-estudo-user";
+const pendingSessionStorageKey = "timer-estudo-pending-session";
 const defaultSettings: UserSettings = {
   defaultTimerMinutes: 25,
   completionSoundEnabled: true,
@@ -265,7 +266,12 @@ async function requestApi<T>(
 
   if (!response.ok) {
     const error = await response.json().catch(() => null);
-    throw new Error(error?.message ?? "Não foi possível concluir a operação.");
+    const message = error?.message ?? "N\u00e3o foi poss\u00edvel concluir a opera\u00e7\u00e3o.";
+    const normalizedMessage = message.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (response.status === 401 && /token|autenticad|usuario nao encontrado/i.test(normalizedMessage)) {
+      throw new Error("Sua sess\u00e3o expirou. Entre novamente para salvar seu estudo.");
+    }
+    throw new Error(message);
   }
 
   if (response.status === 204) {
@@ -411,6 +417,18 @@ export default function Home() {
       .sort((first, second) => second.dayKey.localeCompare(first.dayKey));
   }, [currentDayKey, sessions]);
 
+  async function retryPendingStudySession(currentToken: string) {
+    const pendingSession = localStorage.getItem(pendingSessionStorageKey);
+    if (!pendingSession) return;
+
+    await requestApi<StudySession>(
+      "/study-sessions",
+      { method: "POST", body: pendingSession },
+      currentToken
+    );
+    localStorage.removeItem(pendingSessionStorageKey);
+  }
+
   async function loadSessions(currentToken: string) {
     const data = await requestApi<SessionsResponse>(
       "/study-sessions",
@@ -555,7 +573,14 @@ export default function Home() {
 
       if (unsavedSeconds > 0) {
         void saveSession(unsavedSeconds, segmentStartedAt).then((saved) => {
-          if (saved) recordedSecondsRef.current = totalDurationInSeconds;
+          if (saved) {
+            recordedSecondsRef.current = totalDurationInSeconds;
+            return;
+          }
+          recordedSecondsRef.current = Math.max(0, totalDurationInSeconds - unsavedSeconds);
+          setSecondsLeft(0);
+          setTimerStatus("paused");
+          setMessage("O tempo foi conclu\u00eddo, mas n\u00e3o foi salvo. Entre novamente e tente salvar de novo.");
         });
       }
     };
@@ -683,6 +708,15 @@ export default function Home() {
       setUser(data.user);
       setPassword("");
       setMessage("Sessao iniciada com sucesso.");
+      try {
+        await retryPendingStudySession(data.token);
+      } catch (pendingError) {
+        setError(
+          pendingError instanceof Error
+            ? `Login realizado; o estudo pendente ainda nao foi salvo: ${pendingError.message}`
+            : "Login realizado; o estudo pendente ainda nao foi salvo."
+        );
+      }
       await loadSessions(data.token);
       try {
         await loadSettings(data.token, true);
@@ -910,24 +944,35 @@ export default function Home() {
     try {
       const start = sessionStartedAt ?? new Date();
       const finished = new Date(start.getTime() + durationInSeconds * 1000);
+      const sessionPayload = {
+        title,
+        subject,
+        durationInSeconds,
+        startedAt: start.toISOString(),
+        finishedAt: finished.toISOString(),
+        notes
+      };
+      localStorage.setItem(
+        pendingSessionStorageKey,
+        JSON.stringify(sessionPayload)
+      );
 
       await requestApi<StudySession>(
         "/study-sessions",
         {
           method: "POST",
-          body: JSON.stringify({
-            title,
-            subject,
-            durationInSeconds,
-            startedAt: start.toISOString(),
-            finishedAt: finished.toISOString(),
-            notes
-          })
+          body: JSON.stringify(sessionPayload)
         },
         token
       );
+      localStorage.removeItem(pendingSessionStorageKey);
 
-      await loadSessions(token);
+      recordedSecondsRef.current += durationInSeconds;
+      try {
+        await loadSessions(token);
+      } catch {
+        // The POST succeeded; avoid creating a duplicate when history refresh fails.
+      }
       setNotes("");
       setMessage(
         `Estudo de ${formatDuration(durationInSeconds)} registrado no histórico.`
@@ -975,11 +1020,7 @@ export default function Home() {
     const segmentStartedAt = new Date(
       startedAt.getTime() + recordedSecondsRef.current * 1000
     );
-    const saved = await saveSession(unsavedSeconds, segmentStartedAt);
-
-    if (saved) {
-      recordedSecondsRef.current = elapsedSeconds;
-    }
+    await saveSession(unsavedSeconds, segmentStartedAt);
   }
 
   async function deleteSession(id: string) {
